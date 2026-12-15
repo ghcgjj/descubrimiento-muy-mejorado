@@ -89,20 +89,24 @@ export function precioBF(producto, extra = null) {
   return redondear(producto.precio * (1 - d / 100));
 }
 
-/** Monedas de visualización (moneda-cambiada@1). El carrito recibe siempre euros (anadir-al-carrito@1). */
+/** Monedas de visualización (moneda-cambiada@1). anadir-al-carrito@1 va siempre en euros; el @2, en la moneda elegida. */
 export const MONEDAS = {
   EUR: { nombre: 'Euro', simbolo: '€', tasa: 1 },
   USD: { nombre: 'Dólar', simbolo: '$', tasa: 1.1 },
   GBP: { nombre: 'Libra', simbolo: '£', tasa: 0.85 },
 };
 
-/** Convierte un precio en euros a la moneda indicada y lo formatea. */
-export const formatoMoneda = (euros, moneda = 'EUR', idioma = 'es-ES') => {
-  const m = MONEDAS[moneda] || MONEDAS.EUR;
-  const n = Math.round(euros * m.tasa * 100) / 100;
-  try { return n.toLocaleString(idioma, { style: 'currency', currency: MONEDAS[moneda] ? moneda : 'EUR' }); }
-  catch { return n.toLocaleString('es-ES', { style: 'currency', currency: MONEDAS[moneda] ? moneda : 'EUR' }); }
+/** Formatea un importe que ya está en la moneda indicada (no convierte). */
+export const formatoImporte = (importe, moneda = 'EUR', idioma = 'es-ES') => {
+  const n = redondear(importe);
+  const currency = MONEDAS[moneda] ? moneda : 'EUR';
+  try { return n.toLocaleString(idioma, { style: 'currency', currency }); }
+  catch { return n.toLocaleString('es-ES', { style: 'currency', currency }); }
 };
+
+/** Convierte un precio en euros a la moneda indicada y lo formatea. */
+export const formatoMoneda = (euros, moneda = 'EUR', idioma = 'es-ES') =>
+  formatoImporte(euros * (MONEDAS[moneda] || MONEDAS.EUR).tasa, moneda, idioma);
 
 export const euros = (n) =>
   Number(n).toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });

@@ -19,7 +19,7 @@ describe('contrato de carga', () => {
   beforeEach(() => { document.body.innerHTML = ''; });
   it('registra ucjc-descubrimiento y exporta { nombre, version }', () => {
     expect(customElements.get('ucjc-descubrimiento')).toBeTruthy();
-    expect(meta).toEqual({ nombre: 'descubrimiento', version: '0.4.0' });
+    expect(meta).toEqual({ nombre: 'descubrimiento', version: '0.5.0' });
   });
   it('no toca nada fuera de su elemento', () => {
     const antes = document.head.innerHTML;

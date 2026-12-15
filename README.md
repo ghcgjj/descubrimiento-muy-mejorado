@@ -4,17 +4,20 @@ Pieza **Descubrimiento** alternativa para la [Tienda UCJC](https://cesar-andress
 catálogo editorial con la identidad de la UCJC, transiciones en todo, y un **modo Black Friday** aparte
 con un globo en directo que se recorre haciendo scroll (inspirado en el *Live Globe* de Shopify).
 
-## Versión actual: v0.4.0
+> Copia del repositorio original de Juan Pedro Faba Prados (https://github.com/Juampee/descubrimiento-muy-mejorado), con su historial. Las versiones nuevas del Grupo 5 se publican aquí.
 
-`remote.js`: https://juampee.github.io/descubrimiento-muy-mejorado/v0.4.0/remote.js
+## Versión actual: v0.5.0
 
-Shell `v0.3.16` · contratos `v0.2.16` · 35 tests (`npm test`).
+`remote.js`: https://ghcgjj.github.io/descubrimiento-muy-mejorado/v0.5.0/remote.js
+
+Shell `v0.3.19` · contratos `v0.2.17` · 44 tests (`npm test`).
 
 ### Qué manda
 
 | Evento | Cuándo |
 | --- | --- |
 | `ucjc:descubrimiento:anadir-al-carrito@1` | Al añadir (tarjeta, ficha, Black Friday y «Vuelve a comprar»). |
+| `ucjc:descubrimiento:anadir-al-carrito@2` `{ …@1, moneda }` | Justo detrás de cada `@1`, con el `precio` en la moneda del catálogo (el `@1` sigue en euros). |
 | `ucjc:descubrimiento:campana-cambiada@1` | Al cargar, y al encender y apagar el Black Friday. |
 | `ucjc:descubrimiento:moneda-cambiada@1` | Al cargar y al cambiar €/$/£. |
 | `ucjc:descubrimiento:seleccion-cambiada@1` `{ productoId, nombre, precio, momento }` | **Nuevo.** Al abrir la ficha de un producto; al cerrarla, el mismo mensaje con `productoId`, `nombre` y `precio` a `null`. El precio va en euros, igual que en el carrito. Rehacer la ficha por moneda o idioma no manda nada. |
@@ -27,6 +30,10 @@ Shell `v0.3.16` · contratos `v0.2.16` · 35 tests (`npm test`).
 | `ucjc:identidad:preferencias-cambiadas@1` | Traduce el catálogo (textos, categorías, colores, nombres, descripciones y detalles) al inglés y vuelve al español, sin perder búsqueda, filtros, moneda ni cesta. Precios al estilo del idioma. En **compacta**, tarjetas más pequeñas y más juntas. |
 | `ucjc:compra:checkout-iniciado@1` | Aviso fijo **«Pago en curso · 2 productos · 39,98 €»** y pausa de «añadir» para no duplicar el pedido, hasta que el carrito se vacía, llega la lista de pedidos o se pulsa «Seguir comprando». |
 | `ucjc:datos:lista-pedidos-cambiada@1` | Bloque **«Vuelve a comprar»** con el último pedido y el total de pedidos. Si la pieza vio la cesta de ese pedido, enseña esos productos con «Añadir otra vez»; si no, los más repetidos. Desaparece al cerrar sesión. |
+| `ucjc:compra:carrito-cambiado@2` | Lo mismo que el `@1`, con los precios tal como vienen en `moneda`. Si llegan los dos, cuenta el `@2`. |
+| `ucjc:datos:lista-pedidos-cambiada@2` | Lo mismo que el `@1`, sin las `revision` ya vistas; solo la causa `pedido` termina el pago en curso. |
+
+**v0.5.0:** contratos `@2` del 14/12 y arreglo de la bolsa, que contaba dos veces cada producto cuando Compra contestaba al instante. Tests en `test/contratos-v2.test.js`.
 
 ### Tests
 

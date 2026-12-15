@@ -1,7 +1,7 @@
 import { CSS } from './estilos.js';
 import {
   CATEGORIAS, COLORES, PRODUCTOS, PRODUCTOS_POR_ID, BLACK_FRIDAY,
-  precioBF, formatoMoneda, MONEDAS, filtrar, redondear,
+  precioBF, formatoMoneda, formatoImporte, MONEDAS, filtrar, redondear,
 } from './catalogo.js';
 import { ilustracion } from './arte.js';
 import { Globo, CIUDADES, MADRID } from './globo.js';
@@ -16,6 +16,10 @@ export const EVT_CARRITO_CAMBIADO = 'ucjc:compra:carrito-cambiado@1';
 export const EVT_PREFERENCIAS = 'ucjc:identidad:preferencias-cambiadas@1';
 export const EVT_CHECKOUT = 'ucjc:compra:checkout-iniciado@1';
 export const EVT_LISTA = 'ucjc:datos:lista-pedidos-cambiada@1';
+/** Contratos @2 del 14/12 (v0.2.17). El @1 sigue vigente: anadir se manda en @1 y @2; los otros se escuchan en los dos. */
+export const EVT_CARRITO2 = 'ucjc:descubrimiento:anadir-al-carrito@2'; // lo manda Descubrimiento
+export const EVT_CARRITO_CAMBIADO2 = 'ucjc:compra:carrito-cambiado@2';
+export const EVT_LISTA2 = 'ucjc:datos:lista-pedidos-cambiada@2';
 
 /** presentacion-campus@1: se emite con ucjcCampus.emitir si el shell lo ofrece; si no, con window.dispatchEvent. */
 function emitir(nombre, detail) {
@@ -61,6 +65,11 @@ export function detalleCarrito(producto, { precio = producto.precio, cantidad = 
   };
 }
 
+/** detail EXACTO de anadir-al-carrito@2: el mismo del @1 con `moneda` y el precio unitario en esa moneda. */
+export function detalleCarrito2(detalle1, moneda) {
+  return { ...detalle1, precio: redondear(detalle1.precio * MONEDAS[moneda].tasa), moneda };
+}
+
 const ICONO = {
   bolsa: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8h14l-1.2 11.2a2 2 0 0 1-2 1.8H8.2a2 2 0 0 1-2-1.8Z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg>',
   lupa: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
@@ -94,7 +103,10 @@ export class UcjcDescubrimiento extends HTMLElement {
     this.moneda = 'EUR';
     this.tarjetas = new Map();
     this.detalle = null;
-    this.lineas = new Map(); // productoId -> { nombre, precio, cantidad } (lo que dice Compra con carrito-cambiado@1, o lo enviado)
+    this.lineas = new Map(); // productoId -> { nombre, precio, moneda, cantidad } (lo que dice Compra con carrito-cambiado, o lo enviado)
+    this._carritoV2 = false; // ya ha llegado un carrito-cambiado@2: el @1 gemelo sobra
+    this._listaV2 = false;
+    this._revisiones = new Map(); // lista-pedidos-cambiada@2: última revision vista por usuarioId (null aparte)
     this.prefs = { idioma: 'es', densidad: 'comoda' }; // preferencias-cambiadas@1
     this.checkout = null;    // checkout-iniciado@1 { totalLineas, totalImporte, moneda }
     this.lista = null;       // lista-pedidos-cambiada@1 { usuarioId, totalPedidos, ultimoPedidoId }
@@ -115,6 +127,8 @@ export class UcjcDescubrimiento extends HTMLElement {
       escuchar(EVT_PREFERENCIAS, (e) => this._recibirPreferencias(e.detail)),
       escuchar(EVT_CHECKOUT, (e) => this._recibirCheckout(e.detail)),
       escuchar(EVT_LISTA, (e) => this._recibirLista(e.detail)),
+      escuchar(EVT_CARRITO_CAMBIADO2, (e) => this._recibirCarrito2(e.detail)),
+      escuchar(EVT_LISTA2, (e) => this._recibirLista2(e.detail)),
     ];
     if (this.getAttribute('modo') === 'black-friday') this.cambiarModo('bf', { sinCortina: true });
     else this._emitirCampana(); // al cargar se avisa del estado actual (contrato campana-cambiada@1)
@@ -144,7 +158,13 @@ export class UcjcDescubrimiento extends HTMLElement {
   /** Precio (siempre en euros en el catálogo) mostrado en la moneda elegida y al estilo del idioma. */
   fmt(eurosN) { return formatoMoneda(eurosN, this.moneda, this.prefs.idioma); }
 
-  /** moneda-cambiada@1: al cargar y al cambiar. Solo cambia lo que se ve; al carrito van euros. */
+  /** Importe de una línea del carrito: si ya viene en la moneda del catálogo se pinta tal cual, sin volver a convertirlo. */
+  fmtLinea(l, cantidad = 1) {
+    if (l.moneda === this.moneda) return formatoImporte(l.precio * cantidad, this.moneda, this.prefs.idioma);
+    return this.fmt((l.precio / MONEDAS[l.moneda].tasa) * cantidad);
+  }
+
+  /** moneda-cambiada@1: al cargar y al cambiar. El anadir-al-carrito@1 va siempre en euros; el @2, en esta moneda. */
   cambiarMoneda(moneda, { emitirSiempre = false } = {}) {
     if (!MONEDAS[moneda]) return;
     const cambia = moneda !== this.moneda;
@@ -173,8 +193,14 @@ export class UcjcDescubrimiento extends HTMLElement {
 
   /* ------------------------------------------------------------------ eventos */
 
+  /**
+   * anadir-al-carrito @1 (euros) y, justo detrás, @2 (en la moneda del catálogo). Van seguidos y en este orden
+   * porque así Compra los reconoce como un solo clic; una Compra que solo conozca el @1 no nota nada.
+   */
   _emitirCarrito(detail) {
+    const detail2 = detalleCarrito2(detail, this.moneda);
     emitir(EVT_CARRITO, detail);
+    emitir(EVT_CARRITO2, detail2);
   }
 
   /** campana-cambiada@1 (firmado): al cargar, al encender y al apagar el Black Friday. */
@@ -184,8 +210,20 @@ export class UcjcDescubrimiento extends HTMLElement {
 
   /** carrito-cambiado@1: «En el carrito (2)» en las tarjetas, contador de la bolsa y mini cesta con lo que dice Compra. */
   _recibirCarrito(d = {}) {
+    if (this._carritoV2) return;
+    this._ponerCarrito(d, this.moneda); // el @1 no dice la moneda: es la que marca moneda-cambiada@1
+  }
+
+  /** carrito-cambiado@2: igual, con los precios en `moneda` (carrito mono-moneda). */
+  _recibirCarrito2(d = {}) {
+    if (!Object.hasOwn(MONEDAS, d.moneda) || !Array.isArray(d.lineas)) return; // no cumple el contrato
+    this._carritoV2 = true;
+    this._ponerCarrito(d, d.moneda);
+  }
+
+  _ponerCarrito(d, moneda) {
     const lineas = Array.isArray(d.lineas) ? d.lineas : [];
-    this.lineas = new Map(lineas.filter((l) => l && l.productoId).map((l) => [String(l.productoId), { nombre: String(l.nombre ?? l.productoId), precio: Number(l.precio) || 0, cantidad: Math.max(0, Number(l.cantidad) || 0) }]));
+    this.lineas = new Map(lineas.filter((l) => l && l.productoId).map((l) => [String(l.productoId), { nombre: String(l.nombre ?? l.productoId), precio: Number(l.precio) || 0, moneda, cantidad: Math.max(0, Number(l.cantidad) || 0) }]));
     this.enBolsa = Number(d.totalLineas) || [...this.lineas.values()].reduce((t, l) => t + l.cantidad, 0);
     if (this.lineas.size) this._ultimasLineas = lineas.map((l) => ({ productoId: String(l.productoId), nombre: String(l.nombre ?? ''), precio: Number(l.precio) || 0, cantidad: Number(l.cantidad) || 1 }));
     if (!this.enBolsa) this.checkout = null; // carrito vacío: el pago terminó o se canceló
@@ -218,18 +256,39 @@ export class UcjcDescubrimiento extends HTMLElement {
 
   /** lista-pedidos-cambiada@1: bloque «Vuelve a comprar» con el último pedido. */
   _recibirLista(d = {}) {
+    if (this._listaV2) return;
     const antes = this.lista?.ultimoPedidoId;
-    this.lista = d.usuarioId && Number(d.totalPedidos) > 0 ? { usuarioId: String(d.usuarioId), totalPedidos: Number(d.totalPedidos), ultimoPedidoId: d.ultimoPedidoId ? String(d.ultimoPedidoId) : null } : null;
+    this._ponerLista(d);
     // Un pedido nuevo: se recuerda qué había en la cesta para poder repetirlo.
-    if (this.lista?.ultimoPedidoId && this.lista.ultimoPedidoId !== antes && this._ultimasLineas.length) {
-      const guardados = leer(K_PEDIDOS) || {};
-      if (!guardados[this.lista.ultimoPedidoId]) {
-        guardados[this.lista.ultimoPedidoId] = this._ultimasLineas;
-        escribir(K_PEDIDOS, guardados);
-      }
-    }
+    if (this.lista?.ultimoPedidoId && this.lista.ultimoPedidoId !== antes) this._recordarPedido(this.lista.ultimoPedidoId);
     if (this.lista) this.checkout = null; // el pedido ya está en «Mis pedidos»
     if (this.shadowRoot) this._pintarAvisos();
+  }
+
+  /** lista-pedidos-cambiada@2: ignora los ecos viejos (revision) y usa la causa para saber si hay un pedido nuevo. */
+  _recibirLista2(d = {}) {
+    const clave = d.usuarioId ?? null;
+    if (!Number.isInteger(d.revision) || d.revision < 1) return;
+    if (d.revision <= (this._revisiones.get(clave) ?? 0)) return;
+    this._revisiones.set(clave, d.revision);
+    this._listaV2 = true;
+    this._ponerLista(d);
+    if (d.causa === 'pedido') {
+      if (this.lista?.ultimoPedidoId) this._recordarPedido(this.lista.ultimoPedidoId);
+      this.checkout = null;
+    }
+    if (this.shadowRoot) this._pintarAvisos();
+  }
+
+  _ponerLista(d) {
+    this.lista = d.usuarioId && Number(d.totalPedidos) > 0 ? { usuarioId: String(d.usuarioId), totalPedidos: Number(d.totalPedidos), ultimoPedidoId: d.ultimoPedidoId ? String(d.ultimoPedidoId) : null } : null;
+  }
+
+  _recordarPedido(id) {
+    const guardados = leer(K_PEDIDOS) || {};
+    if (guardados[id] || !this._ultimasLineas.length) return;
+    guardados[id] = this._ultimasLineas;
+    escribir(K_PEDIDOS, guardados);
   }
 
   /* ------------------------------------------------------------------ montaje */
@@ -526,10 +585,12 @@ export class UcjcDescubrimiento extends HTMLElement {
       return null;
     }
     const detail = detalleCarrito(producto, { precio, cantidad });
-    this._emitirCarrito(detail);
+    // Primero se apunta aquí (por si no hay Compra) y luego se manda: Compra contesta al instante con
+    // carrito-cambiado y lo que diga sustituye a esto. Al revés, la misma unidad contaba dos veces.
     this.enBolsa += detail.cantidad;
     const l = this.lineas.get(detail.productoId);
-    if (l) l.cantidad += detail.cantidad; else this.lineas.set(detail.productoId, { nombre: detail.nombre, precio: detail.precio, cantidad: detail.cantidad });
+    if (l) l.cantidad += detail.cantidad; else this.lineas.set(detail.productoId, { nombre: detail.nombre, precio: detail.precio, moneda: 'EUR', cantidad: detail.cantidad });
+    this._emitirCarrito(detail);
     const n = this.$('[data-bolsa]');
     n.textContent = this.enBolsa;
     this._marcarCarrito();
@@ -552,15 +613,17 @@ export class UcjcDescubrimiento extends HTMLElement {
   _pintarMini() {
     const t = this.t;
     const lineas = [...this.lineas.entries()].filter(([, l]) => l.cantidad > 0);
-    const total = lineas.reduce((s, [, l]) => s + l.precio * l.cantidad, 0);
+    // Se suma en la moneda del catálogo; las líneas de Compra ya vienen en ella.
+    const enCatalogo = (l) => (l.moneda === this.moneda ? l.precio : redondear((l.precio / MONEDAS[l.moneda].tasa) * MONEDAS[this.moneda].tasa));
+    const total = lineas.reduce((s, [, l]) => s + enCatalogo(l) * l.cantidad, 0);
     const hayCompra = !!document.querySelector('ucjc-compra');
     this.$('[data-mini-panel]').innerHTML = `
       <div class="mini-cab"><b>${esc(t.cesta)}</b><button type="button" class="mini-x" data-mini-cerrar aria-label="${esc(t.cerrar)}">${ICONO.cerrar}</button></div>
       ${lineas.length ? `<ul class="mini-lista">${lineas.map(([id, l]) => {
         const p = PRODUCTOS_POR_ID[id];
-        return `<li><span class="mini-arte">${p ? ilustracion(p) : ''}</span><span class="mini-txt"><b>${esc(p ? this.nombreDe(p) : l.nombre)}</b><small>${l.cantidad} × ${this.fmt(l.precio)}</small></span><b>${this.fmt(l.precio * l.cantidad)}</b></li>`;
+        return `<li><span class="mini-arte">${p ? ilustracion(p) : ''}</span><span class="mini-txt"><b>${esc(p ? this.nombreDe(p) : l.nombre)}</b><small>${l.cantidad} × ${this.fmtLinea(l)}</small></span><b>${this.fmtLinea(l, l.cantidad)}</b></li>`;
       }).join('')}</ul>
-      <p class="mini-total"><span>${esc(t.totalAnadido)}</span><b>${this.fmt(total)}</b></p>` : `<p class="mini-vacio">${esc(t.cestaVacia)}</p>`}
+      <p class="mini-total"><span>${esc(t.totalAnadido)}</span><b>${formatoImporte(total, this.moneda, this.prefs.idioma)}</b></p>` : `<p class="mini-vacio">${esc(t.cestaVacia)}</p>`}
       ${hayCompra ? `<button type="button" class="btn primario mini-ir" data-ir-compra>${esc(t.irCarrito)}</button>` : ''}
       <p class="mini-nota">${this.moneda !== 'EUR' ? esc(t.notaMoneda(t.monedaNombre[this.moneda])) : ''}${esc(t.notaCarrito)}</p>`;
   }
